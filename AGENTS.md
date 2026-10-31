@@ -15,7 +15,7 @@ on Void with xbps and an unprivileged prefix.
 ```
 install.sh                  entry point (idempotent, sudo-aware, --dry-run/--status)
 lib/common.sh               logging, Void detection, sudo, ensure_dir/ensure_paths
-lib/packages.sh             curated Void package set (replaces magikos-base.packages)
+lib/packages.sh             curated Void package set + reference-host mirror
 lib/fonts.sh                Nerd Font install + fontconfig alias for bar glyphs
 lib/shims.sh                uwsm-app/systemd-run substitutes + default theme
 lib/stage-magikos.sh        clone upstream, apply port patch, patch sway, set env
@@ -94,6 +94,10 @@ maintainer supplies a token out of band. Rotate the deploy key by editing
    aborts the whole thing, so a single typo silently installs *nothing* while
    the installer still reports success. This is exactly how `quickshell` went
    missing on a fresh machine. Always `verify_package_names` first.
+   The one deliberate exception is `VOID_REFERENCE_PACKAGES`, which mirrors
+   the maintainer's host: `install_reference_packages` filters it through
+   `pkg_available` and warns about what it skips, because a CachyOS kernel that
+   only exists on that host must not abort the base transaction.
 6. **Test without root.** `--destdir` for the Brave builder and `--dry-run`
    for the installer exist so changes can be validated unprivileged.
 7. **`--dry-run` must not touch the filesystem.** Every mutation goes through
@@ -199,6 +203,15 @@ accordingly; `MESA` errors still belong to the graphics check).
   silently and only fails at `xbps-install` time. `brave_void_depends` is run
   through `verify_package_names` before packaging.
 - **The xbps package index is stale** and `pkg_list_available` under-reports.
+- **`ImageMagick` is capitalised, and its absence fails soft.** Void's package
+  is `ImageMagick` (not `imagemagick`) and provides the v7 `magick` CLI. Six
+  scripts drive it -- `magikos-bar-text-color` (samples the wallpaper to pick
+  a legible bar colour), `magikos-capture-color`, `magikos-transcode`,
+  `magikos-transcode-ascii`, `magikos-plymouth-set`, `magikos-plymouth-preview`
+  -- and all of them degrade quietly: `bar-text-color` falls back to a fixed
+  colour, the rest do nothing at all. So a host can pass every package and
+  status check and still have no image conversion, which is how it went missing
+  until a user typed `magick` and got "not found".
 - **`libvips` does not ship `vipsthumbnail`.** Void's `libvips` package is the
   shared library only, so a host can have `libvips` installed, pass every
   package check, and still have no `vipsthumbnail`. That matters because
@@ -664,6 +677,24 @@ git -C ~/magikos-void rebase --root --exec \
   cmdline that contains the pattern itself.
 
 ## Session log
+
+- package set mirror, 2026-10-30: the user installed ImageMagick by hand after
+  finding `magick` missing, then asked for the installer to match the host.
+  `lib/packages.sh` was diffed against `xbps-query -m` (116 manual packages,
+  56 in the list). 72 names were added and every one re-verified with
+  `xbps-query -R -S`; all resolve on this host, including
+  `linux6.19-cachyos-bore-v3` and `nvidia580*`. Portable additions went into
+  `VOID_BASE_PACKAGES` (ImageMagick, gum/mise/kitty/tmux/fastfetch/flatpak/
+  fish-shell/topgrade/neovim, git/curl/wget/xdg-utils, lightdm + greeter, the
+  X packages, udisks2/gvfs/network-manager-applet, the three `void-repo-*`,
+  audio/time/power/a11y extras, `Vulkan-Tools`). Host-specific ones went into
+  the new `VOID_REFERENCE_PACKAGES` (kernel + headers, GRUB, `nvidia580*`,
+  32-bit graphics, LVM/MD/crypt, XFCE), installed through
+  `install_reference_packages`, which filters on `pkg_available` and warns
+  instead of aborting -- a mirror set is allowed to contain names a clean
+  machine cannot resolve, but `xbps-install` is one transaction (rule 5).
+  `steam`/`gamemode` were left in `lib/gaming.sh` so `--skip-gaming` keeps its
+  meaning. Also dropped a duplicated `qt6-imageformats` entry.
 
 - kitty launch latency, 2026-10-20: the "apps take 1-3 s to open" report was
   one fixed bug plus normal app cost. Full diagnosis in

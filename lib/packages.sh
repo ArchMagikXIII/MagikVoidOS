@@ -68,13 +68,6 @@ VOID_BASE_PACKAGES=(
     dejavu-fonts-ttf
     noto-fonts-ttf
 
-    # Qt image codecs for the shell. Void's qt6-base ships only gif/ico/jpeg/svg,
-    # so without this the shell cannot decode the .webp that 7 of the 16
-    # upstream theme backgrounds use: the wallpaper picker listed them fine but
-    # setting one rendered nothing ("Unsupported image format"). ImagePicker and
-    # Background both load originals through QML Image.
-    qt6-imageformats
-
     # Thumbnail backend for every image picker (theme switcher, wallpaper
     # picker, clipboard images). magikos-menu-images drives vipsthumbnail; on
     # Void that is libvips, a separate package. Without it the picker script
@@ -94,6 +87,140 @@ VOID_BASE_PACKAGES=(
     # Shell/browser integration used by the menu
     gtk+
     libcups
+
+    # --- Mirrors the maintainer's reference host -----------------------------
+    # Everything from here down was diffed out of the live system with
+    # `xbps-query -m` and each name verified with `xbps-query -R -S` before
+    # being added (rule 4). The hardware-specific half -- kernel flavour, EFI
+    # bootloader, NVIDIA stack, 32-bit graphics, disk stack, XFCE -- lives in
+    # VOID_REFERENCE_PACKAGES below instead, because a name that only the
+    # reference host carries must never abort this transaction (rule 5).
+
+    # Image tooling. Six MagikOS scripts shell out to `magick`: without it they
+    # fail *soft*, which is why the gap went unnoticed -- magikos-bar-text-color
+    # falls back to a fixed colour, magikos-capture-color cannot sample the
+    # screen, and magikos-transcode / -transcode-ascii / plymouth-set /
+    # plymouth-preview silently do nothing. Void's package is `ImageMagick`
+    # (capital I and M) and it ships the ImageMagick 7 `magick` CLI.
+    ImageMagick
+
+    # Tools the script layer invokes directly. Counts are references in the
+    # staged runtime tree, not guesses: gum 39, mise 14, kitty 13, tmux 11,
+    # fastfetch 7, flatpak 3, fish-shell 2, topgrade 2, neovim 1.
+    gum
+    mise
+    kitty
+    tmux
+    fastfetch
+    flatpak
+    fish-shell
+    topgrade
+    neovim
+
+    # Bootstrap and download tools. git is not optional: the runtime is a real
+    # clone, which is what makes magikos-update-available work. curl/wget fetch
+    # the Nerd Font and Brave's .deb; xdg-utils provides the xdg-open/gio
+    # handlers the menu falls back to.
+    git
+    curl
+    wget
+    xdg-utils
+
+    # Session entry point. The user picks Sway at the greeter, so LightDM and
+    # its greeter are part of the install rather than an assumption about the
+    # host. The X packages keep the XFCE session that a Void live install
+    # already provides usable while the user is still in it.
+    lightdm
+    lightdm-gtk-greeter
+    xorg-minimal
+    xorg-input-drivers
+    xorg-video-drivers
+    setxkbmap
+    xauth
+
+    # Storage and tray plumbing behind the file pickers and the bar.
+    udisks2
+    gvfs-afc
+    gvfs-mtp
+    gvfs-smb
+    network-manager-applet
+
+    # Repositories the gaming stack and the 32-bit userspace need. The NVIDIA
+    # step enables nonfree lazily; having these from the start means a later
+    # `xbps-install -S` resolves the names instead of failing.
+    void-repo-nonfree
+    void-repo-multilib
+    void-repo-multilib-nonfree
+
+    # Audio, time, power, OOM guard, console + GTK theming, a11y.
+    alsa-pipewire
+    chrony
+    cpupower
+    earlyoom
+    dialog
+    font-misc-misc
+    terminus-font
+    gnome-themes-standard
+    orca
+    brltty
+    acpica-utils
+    libxkbcommon-tools
+
+    # Void extras present on the reference host.
+    void-docs-browse
+    void-live-audio
+
+    # GPU diagnostics. `vulkaninfo` is what makes the graphics checks
+    # answerable at all; detect_no_gpu deliberately refuses to infer a missing
+    # GPU from a missing tool, so having this is what lets it speak.
+    Vulkan-Tools
+)
+
+# Host-specific half of the reference mirror.
+#
+# Installed best-effort, unlike VOID_BASE_PACKAGES: a name the enabled
+# repositories do not carry is skipped with a warning instead of being handed
+# to `xbps-install`. That matters because `xbps-install -y a b c` is ONE
+# transaction (rule 5) -- a third-party kernel that only exists on the
+# maintainer's host would otherwise abort the install of sway, quickshell and
+# every other base package while the installer still reported a tidy failure.
+#
+# What is here, and why it is not base: the kernel flavour and its headers, the
+# EFI bootloader, the NVIDIA driver stack, 32-bit graphics/userspace for Steam,
+# the LVM/MD/crypt disk stack, XFCE (the session that exists before Sway), and
+# the DKMS/ACPI helpers.
+#
+# Deliberately NOT listed: `steam`, `gamemode`, `libgamemode` and
+# `libgamemode-32bit` are owned by lib/gaming.sh so that `--skip-gaming` keeps
+# meaning what it says, and `base-system` is the Void base meta that any install
+# already has.
+VOID_REFERENCE_PACKAGES=(
+    linux
+    linux6.19-cachyos-bore-v3
+    linux6.19-cachyos-bore-v3-headers
+    grub-x86_64-efi
+    grub-i386-efi
+    lvm2
+    mdadm
+    cryptsetup
+    dkms
+    acpi_call-dkms
+    nvidia580
+    nvidia580-dkms
+    nvidia580-firmware
+    nvidia580-gtklibs
+    nvidia580-libs
+    nvidia580-libs-32bit
+    mesa-vulkan-radeon
+    mesa-vulkan-radeon-32bit
+    mesa-32bit
+    libdrm-32bit
+    libgcc-32bit
+    libglvnd-32bit
+    libstdc++-32bit
+    vulkan-loader-32bit
+    xfce4
+    xfce4-pulseaudio-plugin
 )
 
 # Packages the user must review before install (license / extra footprint).
@@ -138,28 +265,78 @@ verify_package_names() {
 }
 
 install_base_packages() {
-    local missing=() p
+    local missing=() p rc=0
     for p in "${VOID_BASE_PACKAGES[@]}"; do
         pkg_installed "$p" || missing+=("$p")
     done
     if ((${#missing[@]} == 0)); then
         ok "all base packages already installed"
+    else
+        log "Installing ${#missing[@]} base package(s) via xbps"
+        printf '      %s\n' "${missing[@]}"
+
+        # Guard the transaction: never ask xbps to install a name it cannot find.
+        verify_package_names "${missing[@]}" || return 1
+
+        ensure_sudo || return 1
+        if [[ $DRY_RUN -eq 1 ]]; then
+            _c sudo xbps-install -yS "${missing[@]}"
+        else
+            if ! sudo xbps-install -yS "${missing[@]}"; then
+                err "xbps-install failed for: ${missing[*]}"
+                err "check network/repo and try: sudo xbps-install -Syu"
+                rc=1
+            fi
+        fi
+    fi
+
+    install_reference_packages || rc=1
+    return $rc
+}
+
+# Install the host-specific reference mirror.
+#
+# Unlike install_base_packages this filters on availability first and skips what
+# the repositories do not carry. The set exists precisely because it mirrors one
+# machine, so a name that is missing there is expected rather than a typo -- and
+# it must not take the base transaction down with it (rule 5).
+install_reference_packages() {
+    local -a want=() absent=() p
+    for p in "${VOID_REFERENCE_PACKAGES[@]}"; do
+        pkg_installed "$p" && continue
+        if pkg_available "$p"; then
+            want+=("$p")
+        else
+            absent+=("$p")
+        fi
+    done
+
+    if ((${#absent[@]})); then
+        warn "${#absent[@]} reference-host package(s) not in your repositories, skipping:"
+        printf '        %s\n' "${absent[@]}"
+        warn "  these mirror the maintainer's host; add their repository if you"
+        warn "  want them (a CachyOS kernel build lives outside Void's index)"
+    fi
+
+    if ((${#want[@]} == 0)); then
+        ok "no reference-host packages left to add"
         return 0
     fi
-    log "Installing ${#missing[@]} base package(s) via xbps"
-    printf '      %s\n' "${missing[@]}"
 
-    # Guard the transaction: never ask xbps to install a name it cannot find.
-    verify_package_names "${missing[@]}" || return 1
+    log "Installing ${#want[@]} reference-host package(s) via xbps"
+    printf '      %s\n' "${want[@]}"
+
+    # --dry-run must not validate sudo: asking for a password to plan an action
+    # that will not run reads as a failure (same rule as the gaming steps).
+    if [[ $DRY_RUN -eq 1 ]]; then
+        _c sudo xbps-install -yS "${want[@]}"
+        return 0
+    fi
 
     ensure_sudo || return 1
-    if [[ $DRY_RUN -eq 1 ]]; then
-        _c sudo xbps-install -yS "${missing[@]}"
-    else
-        if ! sudo xbps-install -yS "${missing[@]}"; then
-            err "xbps-install failed for: ${missing[*]}"
-            err "check network/repo and try: sudo xbps-install -Syu"
-            return 1
-        fi
+    if ! sudo xbps-install -yS "${want[@]}"; then
+        err "xbps-install failed for: ${want[*]}"
+        err "fix manually: sudo xbps-install -Syu ${want[*]}"
+        return 1
     fi
 }

@@ -44,10 +44,26 @@ all required directories are created if missing.
   `magikos-update-available` works)
 - **Sway config** -> `~/.config/sway` (8 files)
 - **MAGIKOS_PATH + PATH** -> appended to `~/.profile`
-- **Void base packages** via xbps (see `lib/packages.sh`)
+- **Void base packages** via xbps (see `lib/packages.sh`), including a
+  best-effort mirror of the maintainer's reference host
 - **Brave Origin** -> `/opt/brave-origin` plus `/usr/bin/brave-origin`
 
 Nothing requires root except the xbps install and `/opt`.
+
+### The package set
+
+`lib/packages.sh` holds two lists:
+
+- `VOID_BASE_PACKAGES` — what MagikOS needs to work. Verified name by name
+  with `xbps-query -R -S` before install, and installed as one transaction.
+- `VOID_REFERENCE_PACKAGES` — a mirror of the maintainer's own machine
+  (CachyOS BORE kernel + headers, GRUB, `nvidia580`, 32-bit graphics for
+  Steam, LVM/MD/crypt, XFCE). These are **best effort**: a name your enabled
+  repositories do not carry is skipped with a warning instead of aborting the
+  base transaction.
+
+`steam`/`gamemode` stay in `lib/gaming.sh` so `--skip-gaming` still means
+what it says. Use `--no-packages` to skip both lists entirely.
 
 ## Gaming (auto-detected)
 
@@ -109,7 +125,7 @@ sudo ./scripts/build-brave-origin             # build + install
 ```
 install.sh                  entry point
 lib/common.sh               logging, Void detection, ensure_dir/ensure_paths
-lib/packages.sh             curated Void package set
+lib/packages.sh             curated Void package set + reference-host mirror
 lib/stage-magikos.sh        clone, patch, sway overrides
 lib/status.sh               the 18 checks behind --status
 lib/brave-origin.sh         Brave repackaging
