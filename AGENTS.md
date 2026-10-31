@@ -16,6 +16,7 @@ on Void with xbps and an unprivileged prefix.
 install.sh                  entry point (idempotent, sudo-aware, --dry-run/--status)
 lib/common.sh               logging, Void detection, sudo, ensure_dir/ensure_paths
 lib/packages.sh             curated Void package set + reference-host mirror
+lib/services.sh             runit service enablement (greeter, NM, polkitd, ...)
 lib/fonts.sh                Nerd Font install + fontconfig alias for bar glyphs
 lib/shims.sh                uwsm-app/systemd-run substitutes + default theme
 lib/stage-magikos.sh        clone upstream, apply port patch, patch sway, set env
@@ -118,7 +119,7 @@ maintainer supplies a token out of band. Rotate the deploy key by editing
 
 ```sh
 bash -n install.sh lib/*.sh scripts/build-brave-origin   # syntax
-./install.sh --status                                    # the 18 checks
+./install.sh --status                                    # every check
 ./install.sh --dry-run --no-packages                     # preflight + staging plan
 ./scripts/build-brave-origin --destdir /tmp/bs           # brave packaging, no root
 WLR_BACKENDS=headless WLR_RENDERER=pixman \
@@ -203,6 +204,14 @@ accordingly; `MESA` errors still belong to the graphics check).
   silently and only fails at `xbps-install` time. `brave_void_depends` is run
   through `verify_package_names` before packaging.
 - **The xbps package index is stale** and `pkg_list_available` under-reports.
+- **Installing a package is not enabling its service.** Void has no systemd and
+  no enable database: a service runs only when `/etc/sv/<name>` is symlinked
+  into `/var/service`. The installer created exactly one (`zramswap`, from
+  `lib/gaming.sh`) while the reference host runs fourteen, so a minimal rebuild
+  came up at a **text login** with no greeter -- and nothing in `--status`
+  said so. `lib/services.sh` now enables the desktop set and `chk_greeter`
+  fails loudly when no display manager is linked. This gap is invisible on a
+  host built from the Void ISO's XFCE option, which enables them for you.
 - **`ImageMagick` is capitalised, and its absence fails soft.** Void's package
   is `ImageMagick` (not `imagemagick`) and provides the v7 `magick` CLI. Six
   scripts drive it -- `magikos-bar-text-color` (samples the wallpaper to pick
@@ -677,6 +686,34 @@ git -C ~/magikos-void rebase --root --exec \
   cmdline that contains the pattern itself.
 
 ## Session log
+
+- wipe-safety audit, 2026-10-30: after the package mirror the user said the
+  laptop is going to their brother and may be wiped, so "the installer installs
+  my packages" had to be checked against "the installer reproduces my machine".
+  Three real gaps, all silent:
+    1. **The running kernel is not from Void.** `uname -r` is
+       `6.19.10_1-cachyos-bore-v3` and `nvidia580*` is the driver, both from
+       `https://repository.brgv-os.ro/repository-test` via
+       `/etc/xbps.d/99-brgv-os.conf` -- host state that nothing in the repo
+       wrote. A wiped drive would have booted stock `6.18` with the stock
+       `nvidia` driver and only a warning in the log to show for it.
+       `BRGV_REPO=1` now writes the config and **syncs the index** before
+       `install_reference_packages` filters (a config without a sync looks
+       exactly like a missing package).
+    2. **No service was ever enabled except zramswap.** `/var/service` on the
+       host holds fourteen entries; the installer created one. On a minimal
+       Void install that means no greeter, no NetworkManager, no polkitd.
+       `lib/services.sh` now enables dbus, udevd, NetworkManager, polkitd,
+       lightdm, alsa, chronyd and earlyoom; `sshd` is deliberately excluded
+       (opening port 22 is the owner's call) and `--status` gained
+       `chk_greeter` so a missing login screen is a FAIL with a fix.
+    3. **`alsa-utils` was missing from the list** -- `/etc/sv/alsa` ships in
+       it, and here it only arrived as somebody else's dependency.
+  Also added `docs/REINSTALL.md`: the wipe-to-desktop runbook, including the
+  things the repo cannot carry (disk/GRUB, user account, `~/.ssh` and with it
+  the deploy key, `~/Pictures/Wallpapers`, sshd). Corrected two stale "18
+  checks" references on the way -- the report has been well past that for a
+  while.
 
 - package set mirror, 2026-10-30: the user installed ImageMagick by hand after
   finding `magick` missing, then asked for the installer to match the host.

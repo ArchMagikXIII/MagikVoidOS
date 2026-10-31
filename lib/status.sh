@@ -137,6 +137,26 @@ chk_xbps_index() {
     return 1
 }
 
+# A greeter that is installed but not enabled boots to a text login. runit has
+# no enable database: /var/service/<name> existing IS the enabled state, so that
+# is the whole test. Any of the common display managers satisfies it -- the
+# point is that *something* draws the session chooser, not that it is LightDM.
+chk_greeter() {
+    local s
+    for s in lightdm sddm gdm greetd ly; do
+        [[ -e /var/service/$s || -L /var/service/$s ]] && {
+            note "greeter: $s"
+            return 0
+        }
+    done
+    if ! pkg_installed lightdm; then
+        CHECK_HINT="no display manager installed or enabled: the machine boots to a text login"$'\n'"fix with: sudo xbps-install -Syu lightdm lightdm-gtk-greeter"$'\n'"then:     sudo ln -sfn /etc/sv/lightdm /var/service/lightdm"
+        return 1
+    fi
+    CHECK_HINT="lightdm is installed but not enabled: the machine boots to a text login"$'\n'"fix with: sudo ln -sfn /etc/sv/lightdm /var/service/lightdm"$'\n'"or re-run: ./install.sh"
+    return 1
+}
+
 chk_runtime_dir() {
     [[ -d $MAGIKOS_HOME ]]; local rc=$?; CHECK_HINT="fix with: ./install.sh --no-packages"; return $rc
 }
@@ -816,6 +836,7 @@ status_report() {
     check "running Void Linux"          chk_is_void
     check "required tools installed"    chk_tools
     check "desktop packages installed"  chk_desktop_packages
+    check "greeter enabled (runit)"     chk_greeter
     check "xbps package index fresh"    chk_xbps_index
 
     printf '\n\033[1m  MagikOS runtime\033[0m\n'

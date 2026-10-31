@@ -31,6 +31,8 @@ source "$SELF_DIR/lib/stage-magikos.sh"
 source "$SELF_DIR/lib/fonts.sh"
 
 source "$SELF_DIR/lib/shims.sh"
+# shellcheck source=lib/services.sh
+source "$SELF_DIR/lib/services.sh"
 # shellcheck source=lib/brave-origin.sh
 source "$SELF_DIR/lib/brave-origin.sh"
 # shellcheck source=lib/status.sh
@@ -177,6 +179,17 @@ main() {
         fi
     else
         log "Step 1/5: base packages skipped (--no-packages)"
+    fi
+
+    # Installing lightdm is not enabling it, and that is not a package question:
+    # on a minimal install nothing else creates /var/service/lightdm and the
+    # machine boots to a text login. A Void ISO install with XFCE hides the gap
+    # completely, which is why it went unnoticed. Run this even under
+    # --no-packages -- the flag is about xbps, not about ending up with a
+    # greeter. Idempotent, and a no-op when everything is already linked.
+    if ! ensure_services; then
+        err "some runit services could not be enabled"
+        rc=1
     fi
 
     log "Step 2/5: MagikOS runtime"

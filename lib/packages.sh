@@ -153,6 +153,10 @@ VOID_BASE_PACKAGES=(
     void-repo-multilib-nonfree
 
     # Audio, time, power, OOM guard, console + GTK theming, a11y.
+    # alsa-utils is not cosmetic: /etc/sv/alsa (the mixer-state restore service
+    # that lib/services.sh enables) ships in it, and here it only arrived as a
+    # dependency of something else.
+    alsa-utils
     alsa-pipewire
     chrony
     cpupower
@@ -232,6 +236,71 @@ VOID_OPTIONAL_PACKAGES=(
     upower
 )
 
+# --- Third-party repository -------------------------------------------------
+#
+# The reference host runs a kernel that Void does not ship:
+#
+#     uname -r   6.19.10_1-cachyos-bore-v3
+#     provides   https://repository.brgv-os.ro/repository-test
+#
+# and takes its NVIDIA stack from there too (`nvidia580*` instead of the stock
+# `nvidia`). That repository is configured by /etc/xbps.d/99-brgv-os.conf,
+# which is host state: nothing in this repo wrote it, so a wiped drive silently
+# loses the kernel, falls back to Void's stock 6.18, and has lib/gaming.sh
+# install the stock driver. The machine still boots -- it just is not this
+# build, which is the kind of difference nobody notices for months.
+#
+# Opt-in, because pointing an installer at a third-party package index is a
+# trust decision that belongs to whoever owns the machine.
+BRGV_REPO="${BRGV_REPO:-0}"
+BRGV_REPO_URL="${BRGV_REPO_URL:-https://repository.brgv-os.ro/repository-test}"
+BRGV_REPO_CONF="${BRGV_REPO_CONF:-/etc/xbps.d/99-brgv-os.conf}"
+
+# ensure_reference_repo
+#
+# Write the repo config when BRGV_REPO=1, then resync the index -- without the
+# sync, pkg_available still cannot see linux6.19-cachyos-bore-v3 and
+# install_reference_packages would skip the very packages this exists for.
+ensure_reference_repo() {
+    [[ $BRGV_REPO == 1 ]] || return 0
+
+    local want="repository=$BRGV_REPO_URL"
+
+    if [[ -f $BRGV_REPO_CONF ]]; then
+        if grep -qxF "$want" "$BRGV_REPO_CONF"; then
+            ok "reference repository already configured ($BRGV_REPO_CONF)"
+            return 0
+        fi
+        # Never overwrite: the file may carry extra repositories or a pin.
+        warn "$BRGV_REPO_CONF exists but does not point at $BRGV_REPO_URL"
+        warn "  leaving it alone; add this line by hand if you want the BORE kernel:"
+        warn "  $want"
+        return 1
+    fi
+
+    log "Configuring reference repository"
+    printf '      %s\n' "$want"
+
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '  \033[2mplan\033[0m  would write %s and resync the index\n' "$BRGV_REPO_CONF"
+        return 0
+    fi
+
+    ensure_sudo || return 1
+    if ! printf '%s\n' "$want" | sudo tee "$BRGV_REPO_CONF" >/dev/null; then
+        err "could not write $BRGV_REPO_CONF"
+        err "     fix with: echo '$want' | sudo tee $BRGV_REPO_CONF"
+        return 1
+    fi
+
+    if ! sudo xbps-install -S; then
+        err "repository added but the index did not sync"
+        err "     fix with: sudo xbps-install -S"
+        return 1
+    fi
+    ok "reference repository configured and index synced"
+}
+
 # Is a package name resolvable in the enabled repositories?
 #
 # Use `-R -S` (repository + show), which is an *exact* pkgname lookup.
@@ -266,6 +335,12 @@ verify_package_names() {
 
 install_base_packages() {
     local missing=() p rc=0
+
+    # Must run before the reference filter below, and before anything is
+    # installed: without the repo config + index sync, the BORE kernel and
+    # nvidia580* are simply "not in the repositories" and get skipped.
+    ensure_reference_repo || rc=1
+
     for p in "${VOID_BASE_PACKAGES[@]}"; do
         pkg_installed "$p" || missing+=("$p")
     done

@@ -21,7 +21,7 @@ Your current XFCE session is not modified. Sway is an additional session.
 ./install.sh --status
 ```
 
-This runs 18 checks and prints PASS / FAIL / WARN / SKIP. Every FAIL line
+This runs every check and prints PASS / FAIL / WARN / SKIP. Every FAIL line
 includes the exact command that fixes it. It changes nothing, so it is safe to
 run any time. It also runs automatically at the end of an install.
 
@@ -46,6 +46,8 @@ all required directories are created if missing.
 - **MAGIKOS_PATH + PATH** -> appended to `~/.profile`
 - **Void base packages** via xbps (see `lib/packages.sh`), including a
   best-effort mirror of the maintainer's reference host
+- **runit services** enabled: greeter, NetworkManager, polkitd, alsa,
+  chronyd, earlyoom, dbus, udevd (see `lib/services.sh`)
 - **Brave Origin** -> `/opt/brave-origin` plus `/usr/bin/brave-origin`
 
 Nothing requires root except the xbps install and `/opt`.
@@ -64,6 +66,14 @@ Nothing requires root except the xbps install and `/opt`.
 
 `steam`/`gamemode` stay in `lib/gaming.sh` so `--skip-gaming` still means
 what it says. Use `--no-packages` to skip both lists entirely.
+
+Set `BRGV_REPO=1` to also configure the maintainer's third-party repository
+(`/etc/xbps.d/99-brgv-os.conf`), which is where the BORE kernel and `nvidia580`
+come from. Without it those names do not resolve and the reference set skips
+them with a warning.
+
+Rebuilding on a fresh or wiped drive: see `docs/REINSTALL.md` for the runbook
+and the list of things the installer does not carry over.
 
 ## Gaming (auto-detected)
 
@@ -126,11 +136,13 @@ sudo ./scripts/build-brave-origin             # build + install
 install.sh                  entry point
 lib/common.sh               logging, Void detection, ensure_dir/ensure_paths
 lib/packages.sh             curated Void package set + reference-host mirror
+lib/services.sh             runit service enablement (greeter, NM, polkitd, ...)
 lib/stage-magikos.sh        clone, patch, sway overrides
-lib/status.sh               the 18 checks behind --status
+lib/status.sh               the checks behind --status
 lib/brave-origin.sh         Brave repackaging
 share/void-port.patch       the 25-file Void port
 docs/PORTING-NOTES.md       what changed upstream and why
+docs/REINSTALL.md           rebuild-from-scratch runbook
 AGENTS.md                   working notes, gotchas, plan
 ```
 
