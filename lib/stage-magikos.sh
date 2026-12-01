@@ -387,6 +387,51 @@ stage_shell_config() {
     if ((n > 0)); then ok "$n themes available"; else stage_warn "no themes found in $MAGIKOS_HOME/themes"; fi
 }
 
+disable_shell_animations() {
+    local shell_dir="$MAGIKOS_HOME/shell"
+    if [[ ! -d $shell_dir ]]; then
+        stage_warn "no shell dir at $shell_dir; shell animations left as-is"
+        return 0
+    fi
+    local changed
+    changed="$(python3 - "$shell_dir" "$DRY_RUN" <<'PY'
+import os, re, sys
+
+root, dry = sys.argv[1], sys.argv[2] == "1"
+duration = re.compile(r"(duration\s*:\s*)([^;}\n]*)")
+changed = 0
+for dirpath, _, files in os.walk(root):
+    for name in files:
+        if not name.endswith(".qml"):
+            continue
+        path = os.path.join(dirpath, name)
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
+        out = []
+        for line in src.splitlines(keepends=True):
+            # Property declarations and the OSD lifetime are not animations.
+            if "duration:" in line and "property " not in line and "JSON.stringify" not in line:
+                line = duration.sub(lambda m: m.group(1) + "0", line)
+            line = line.replace("loops: Animation.Infinite", "loops: 1")
+            out.append(line)
+        text = "".join(out)
+        if text != src:
+            changed += 1
+            if not dry:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+print(changed)
+PY
+)" || { stage_err "shell animation transform failed"; return 1; }
+    if ((DRY_RUN)); then
+        printf '  \033[2mplan\033[0m  disable shell animations in %s (%s file(s))\n' "$shell_dir" "$changed"
+    elif ((changed > 0)); then
+        ok "disabled shell animations in $changed QML file(s)"
+    else
+        ok "shell animations already disabled"
+    fi
+}
+
 stage_env() {
     log "Persisting MAGIKOS_PATH in shell profile"
     local f="$HOME/.profile"
@@ -413,6 +458,7 @@ stage_all() {
     # the sway config copy — otherwise ~/.config/sway/ stays empty and the
     # desktop is unusable even though the port itself is the only thing broken.
     stage_apply_patch    || true
+    disable_shell_animations || return 1
     stage_sway_user_config || return 1
     stage_shell_config   || return 1
     stage_env            || return 1

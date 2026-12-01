@@ -9,7 +9,7 @@ MAGIKOS_USER_CONFIG="${MAGIKOS_USER_CONFIG:-$HOME/.config/magikos}"
 MAGIKOS_STATE_DIR="${MAGIKOS_STATE_DIR:-$HOME/.local/state/magikos}"
 WALLPAPER="${WALLPAPER:-$HOME/Pictures/Wallpapers/Osaka.jpg}"
 BRAVE_PREFIX="${BRAVE_PREFIX:-/opt/brave-origin}"
-BRAVE_VERSION="${BRAVE_VERSION:-1.96.60}"
+BRAVE_VERSION="${BRAVE_VERSION:-}"
 DRY_RUN=0
 # Pin WLR_RENDERER=pixman automatically on machines with no usable GPU.
 # Set to 0 to keep hardware rendering even if detection is wrong.

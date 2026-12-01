@@ -338,13 +338,14 @@ stage_prime_run() {
 
 # Download URL for a given release tag + variant on the CachyOS GitHub.
 proton_cachyos_url() { # <tag> <variant>
-    printf 'https://github.com/CachyOS/proton-cachyos/releases/download/%s/proton-cachyos-%s-%s.tar.xz' "$1" "$1" "$2"
+    local version="${1#cachyos-}"
+    printf 'https://github.com/CachyOS/proton-cachyos/releases/download/%s/proton-cachyos-%s-%s.tar.xz' "$1" "$version" "$2"
 }
 
 STEAM_COMPATTOOLS_DIR="${STEAM_COMPATTOOLS_DIR:-$HOME/.local/share/Steam/compatibilitytools.d}"
-# Pinned default so an install is reproducible; PROTON_CACHYOS_VERSION=latest
-# (or any tag) overrides it.
-PROTON_CACHYOS_VERSION="${PROTON_CACHYOS_VERSION:-cachyos-11.0-20261014-slr}"
+# Default to the newest release: CachyOS removes older tags, so a hard pin goes
+# stale (404) quickly. Set PROTON_CACHYOS_VERSION=<tag> to pin for reproducibility.
+PROTON_CACHYOS_VERSION="${PROTON_CACHYOS_VERSION:-latest}"
 
 install_cachyos_proton() {
     if [[ ${AUTO_PROTON:-1} != 1 ]]; then
@@ -395,18 +396,20 @@ install_cachyos_proton() {
     log "Installing Proton-CachyOS ($tag, $variant)"
     have xz || { err "xz missing (needed to unpack the .tar.xz)"; err "     fix: sudo xbps-install -S xz"; return 1; }
 
-    local tarball
-    tarball="$(mktemp -t proton-cachyos.XXXXXX.tar.xz)" || return 1
     if [[ $DRY_RUN -eq 1 ]]; then
-        rm -f "$tarball"
         _c curl -fL "$url"
-        _c tar -xf '<tarball>' -C "$STEAM_COMPATTOOLS_DIR"
+        _c tar -xJf '<tarball>' -C "$STEAM_COMPATTOOLS_DIR"
         return 0
     fi
+
+    mkdir -p "$STEAM_COMPATTOOLS_DIR" || return 1
+    local tmpd
+    tmpd="$(mktemp -d -p "$STEAM_COMPATTOOLS_DIR" .proton-cachyos-stage.XXXXXX)" || return 1
+    local tarball="$tmpd/payload.tar.xz"
     if ! curl -fL --retry 2 -o "$tarball" "$url"; then
         err "download failed: $url"
         err "     check the release exists: https://github.com/CachyOS/proton-cachyos/releases"
-        rm -f "$tarball"
+        rm -rf "$tmpd"
         return 1
     fi
 
@@ -415,7 +418,7 @@ install_cachyos_proton() {
     # list a Proton that cannot launch anything).
     if ! tar -tf "$tarball" | grep -q "compatibilitytool.vdf"; then
         err "tarball for $tag ($variant) has no compatibilitytool.vdf -- refusing to install"
-        rm -f "$tarball"
+        rm -rf "$tmpd"
         return 1
     fi
 
@@ -428,27 +431,24 @@ install_cachyos_proton() {
     if [[ -z $topdir || $topdir != proton-cachyos-* ]]; then
         err "tarball layout unexpected (top dir: ${topdir:-<none>}; expected proton-cachyos-*)"
         err "     check: https://github.com/CachyOS/proton-cachyos/releases/tag/$tag"
-        rm -f "$tarball"
+        rm -rf "$tmpd"
         return 1
     fi
 
-    local tmpd
-    tmpd="$(mktemp -d -t proton-cachyos.XXXXXX)" || { rm -f "$tarball"; return 1; }
     if ! tar -xJf "$tarball" -C "$tmpd" \
        || [[ ! -f $tmpd/$topdir/proton ]] \
        || [[ ! -f $tmpd/$topdir/compatibilitytool.vdf ]] \
        || [[ ! -s $tmpd/$topdir/version ]]; then
         err "extraction of $topdir failed or payload incomplete"
         err "     check: https://github.com/CachyOS/proton-cachyos/releases/tag/$tag"
-        rm -rf "$tmpd" "$tarball"
+        rm -rf "$tmpd"
         return 1
     fi
 
-    mkdir -p "$STEAM_COMPATTOOLS_DIR"
     mv "$tmpd/$topdir" "$STEAM_COMPATTOOLS_DIR/$topdir" &&
-        rm -rf "$tmpd" "$tarball" || {
+        rm -rf "$tmpd" || {
         err "could not move $topdir into $STEAM_COMPATTOOLS_DIR"
-        rm -rf "$tmpd" "$tarball"
+        rm -rf "$tmpd"
         return 1
     }
     ok "Proton-CachyOS installed: $topdir"
@@ -468,7 +468,9 @@ cat <<'EOF'
 # A compressed in-RAM swap with HIGHER priority than any real swap (-p 100):
 # the kernel fills this before touching an NVMe swap partition, so heavy
 # games swap from RAM instead of thrashing the disk. Half of physical RAM is
-# the conservative default; zstd typically compresses ~3:1.
+# the conservative default. lz4 compresses less than zstd but page-in is much
+# cheaper, which matters on a small-RAM desktop where every app launch has to
+# decompress pages.
 #
 # Runit service: /etc/rc.local is NOT sourced on Void boot, so this has to be
 # a proper /etc/sv service. runsv restarts this script as soon as it exits,
@@ -499,16 +501,15 @@ total_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
 size_bytes=$(( total_kb * 1024 / 2 ))
 
 # comp_algorithm is settable only while disksize is 0; disksize is settable
-# only from 0. Tolerate "already configured" so the second restart continues
-# where the first run stopped instead of dying on EBUSY.
-printf '%s\n' zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || true
-if [ "$(cat /sys/block/zram0/disksize)" -eq 0 ]; then
-    echo "$size_bytes" > /sys/block/zram0/disksize
-fi
+# only from 0. Reset first so a reconfiguration (e.g. zstd -> lz4) actually
+# takes effect instead of being silently ignored while a stale size is set.
+echo 0 > /sys/block/zram0/disksize 2>/dev/null || true
+printf '%s\n' lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+echo "$size_bytes" > /sys/block/zram0/disksize
 
 mkswap /dev/zram0
 swapon -p 100 /dev/zram0
-echo "zram0 active: $(cat /sys/block/zram0/disksize) bytes, zstd, priority 100"
+echo "zram0 active: $(cat /sys/block/zram0/disksize) bytes, lz4, priority 100"
 
 # Stay running. runsv runs ./finish whenever ./run exits, and finish does the
 # swapoff -- so a run-once script was a perfect undo loop: swapon, exit,
@@ -544,8 +545,52 @@ setup_zramswap() {
     fi
 
     if swapon --show=NAME --noheadings 2>/dev/null | grep -qw /dev/zram0; then
-        ok "zram swap already active"
-        return 0
+        local current
+        current="$(tr ' ' '\n' < /sys/block/zram0/comp_algorithm 2>/dev/null \
+                   | grep -oE '\[[^]]+\]' | tr -d '[]')"
+        if [[ $current == lz4 ]]; then
+            ok "zram swap already active (lz4)"
+            return 0
+        fi
+        # An older install used zstd. The service's run script bails out early
+        # while swap is active, so rewrite it and cycle the device explicitly:
+        # comp_algorithm is writable only with disksize 0, which needs swapoff.
+        if ((DRY_RUN)); then
+            _c bash -c "reconfigure zram0 from ${current:-unknown} to lz4"
+            return 0
+        fi
+        ensure_sudo || return 1
+        log "Reconfiguring zram0: ${current:-unknown} -> lz4"
+        _c sudo mkdir -p "$ZRAM_SERVICE_DIR" || return 1
+        zram_service_run | sudo tee "$ZRAM_SERVICE_DIR/run" >/dev/null || return 1
+        zram_service_finish | sudo tee "$ZRAM_SERVICE_DIR/finish" >/dev/null || return 1
+        _c sudo chmod 755 "$ZRAM_SERVICE_DIR/run" "$ZRAM_SERVICE_DIR/finish" || return 1
+        _c sudo swapoff /dev/zram0 || {
+            err "could not swap off zram0 to change its compressor"
+            err "     fix manually: sudo swapoff /dev/zram0 && sudo sv restart zramswap"
+            return 1
+        }
+        _c sudo sh -c 'echo 0 > /sys/block/zram0/disksize' || {
+            err "could not reset zram0 disksize"
+            err "     fix manually: sudo sh -c 'echo 0 > /sys/block/zram0/disksize'"
+            return 1
+        }
+        _c sudo sv restart zramswap || {
+            err "could not restart the zramswap service"
+            err "     fix manually: sudo sv restart zramswap && swapon --show"
+            return 1
+        }
+        sleep 2
+        current="$(tr ' ' '\n' < /sys/block/zram0/comp_algorithm 2>/dev/null \
+                   | grep -oE '\[[^]]+\]' | tr -d '[]')"
+        if swapon --show=NAME --noheadings 2>/dev/null | grep -qw /dev/zram0 \
+           && [[ $current == lz4 ]]; then
+            ok "zram swap active (lz4)"
+            return 0
+        fi
+        err "zram reconfigure finished but swap=${current:-unknown}"
+        err "     check: sudo sv status zramswap ; cat /var/log/zramswap.log"
+        return 1
     fi
 
     if [[ -e /var/service/zramswap ]]; then

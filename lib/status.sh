@@ -798,6 +798,54 @@ chk_zram() {
     return 1
 }
 
+chk_preload() {
+    if [[ ${AUTO_PRELOAD:-1} != 1 ]]; then
+        echo "skip AUTO_PRELOAD=0"
+        return 0
+    fi
+    pgrep -x preload >/dev/null 2>&1 && return 0
+    CHECK_HINT="preload daemon not running (binaries/libs not being cached)"$'\n'"fix with: sudo $SELF_DIR/scripts/apply-launch-tuning"
+    return 1
+}
+
+chk_zram_algorithm() {
+    if swapon --show=NAME --noheadings 2>/dev/null | grep -qw /dev/zram0; then
+        local current
+        current="$(tr ' ' '\n' < /sys/block/zram0/comp_algorithm 2>/dev/null \
+                   | grep -oE '\[[^]]+\]' | tr -d '[]')"
+        [[ $current == lz4 ]] && return 0
+        CHECK_HINT="zram compressor is ${current:-unknown}, expected lz4 (cheaper page-in)"$'\n'"fix with: sudo $SELF_DIR/scripts/apply-launch-tuning"
+        return 1
+    fi
+    local total_kb
+    total_kb="$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)"
+    if ((total_kb >= 32 * 1024 * 1024)); then
+        echo "skip plenty of RAM; zram intentionally skipped"
+        return 0
+    fi
+    CHECK_HINT="zram swap not active"$'\n'"fix with: sudo $SELF_DIR/scripts/apply-launch-tuning"
+    return 1
+}
+
+chk_vfs_cache_pressure() {
+    local want="${VFS_CACHE_PRESSURE:-50}" got
+    got="$(sysctl -n vm.vfs_cache_pressure 2>/dev/null)"
+    [[ $got == "$want" ]] && return 0
+    CHECK_HINT="vm.vfs_cache_pressure=$got, expected $want"$'\n'"fix with: sudo $SELF_DIR/scripts/apply-launch-tuning"
+    return 1
+}
+
+chk_noatime() {
+    findmnt -no OPTIONS / 2>/dev/null | tr ',' '\n' | grep -qx noatime || {
+        CHECK_HINT="/ not mounted noatime"$'\n'"fix with: sudo $SELF_DIR/scripts/apply-launch-tuning"
+        return 1
+    }
+    grep -E '^[^#[:space:]]+[[:space:]]+/[[:space:]]' /etc/fstab 2>/dev/null | grep -q noatime || {
+        CHECK_HINT="/etc/fstab lacks noatime on / (lost on reboot)"$'\n'"fix with: sudo $SELF_DIR/scripts/apply-launch-tuning"
+        return 1
+    }
+}
+
 # Audio on Void: no systemd user session exists to socket-activate pipewire,
 # so unless the Sway session exec's the daemons themselves, the whole system
 # is silently without sound: wpctl answers "Could not connect to PipeWire",
@@ -825,6 +873,45 @@ chk_audio() {
         return 0
     fi
     return 0
+}
+
+chk_no_animations() {
+    local shell_dir="$MAGIKOS_HOME/shell"
+    CHECK_HINT="fix with: $SELF_DIR/install.sh --no-packages"
+    [[ -d $shell_dir ]] || {
+        CHECK_HINT="no shell dir at $shell_dir"
+        return 1
+    }
+    local bad
+    bad="$(python3 - "$shell_dir" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+duration = re.compile(r"duration\s*:\s*([^;}\n]*)")
+bad = 0
+for dirpath, _, files in os.walk(root):
+    for name in files:
+        if not name.endswith(".qml"):
+            continue
+        with open(os.path.join(dirpath, name), encoding="utf-8") as f:
+            for line in f:
+                if "duration:" in line and "property " not in line and "JSON.stringify" not in line:
+                    for m in duration.finditer(line):
+                        if m.group(1).strip() != "0":
+                            bad += 1
+                if "Animation.Infinite" in line:
+                    bad += 1
+print(bad)
+PY
+)" || return 1
+    if [[ $bad -gt 0 ]]; then
+        CHECK_HINT="$bad animation declaration(s) still active in $shell_dir"$'\n'"fix with: $SELF_DIR/install.sh --no-packages"
+        return 1
+    fi
+    if [[ -f $HOME/.config/gtk-3.0/settings.ini ]] \
+       && ! grep -q '^gtk-enable-animations=false' "$HOME/.config/gtk-3.0/settings.ini"; then
+        CHECK_HINT="GTK animations enabled"$'\n'"fix with: gsettings set org.gnome.desktop.interface enable-animations false"
+        return 1
+    fi
 }
 
 # --- report -----------------------------------------------------------------
@@ -858,6 +945,7 @@ check "runtime is a git clone"    chk_runtime_clone
 
     printf '\n\033[1m  Quickshell + env\033[0m\n'
     check "shell.json staged"            chk_shell_json
+    check "shell animations disabled"    chk_no_animations
     check "shell font (bar glyphs)"      chk_shell_font
 check "launch shims (uwsm/systemd-run/systemctl)" chk_launch_shims
     check "kitty launch bytecode cache"  chk_kitty_launch_cache
@@ -889,6 +977,12 @@ check "launch shims (uwsm/systemd-run/systemctl)" chk_launch_shims
         check "desktop entry installed"   chk_brave_desktop
         check "icon installed"            chk_brave_icon
     fi
+
+    printf '\n\033[1m  Launch tuning\033[0m\n'
+    check "preload daemon"               chk_preload
+    check "zram compressor (lz4)"        chk_zram_algorithm
+    check "vm.vfs_cache_pressure"        chk_vfs_cache_pressure
+    check "/ mounted noatime"            chk_noatime
 
     printf '\n'
     if ((CHECKS_FAILED == 0)); then

@@ -438,15 +438,25 @@ ensure_kitty_pycache() {
     fi
 }
 
+write_launch_shell_shim() {
+cat <<'EOF'
+#!/bin/bash
+export MAGIKOS_PATH="${MAGIKOS_PATH:-$HOME/.local/share/magikos}"
+export PATH="$MAGIKOS_PATH/bin:$HOME/.local/bin:$PATH"
+mkdir -p "$HOME/.local/state/magikos"
+exec /usr/bin/quickshell -p "$MAGIKOS_PATH/shell" >>"$HOME/.local/state/magikos/quickshell.log" 2>&1
+EOF
+}
+
 install_launch_shims() {
     have setsid || { err "setsid not found (util-linux); shims need it"; return 1; }
 
     if ((DRY_RUN)); then
         _c mkdir -p "$SHIMS_DIR"
         if have kitty || [[ -d /usr/lib/kitty/kitty ]]; then
-            log "would install launch shims: uwsm-app, systemd-run, systemctl, kitty -> $SHIMS_DIR"
+            log "would install launch shims: uwsm-app, systemd-run, systemctl, magikos-launch-shell, kitty -> $SHIMS_DIR"
         else
-            log "would install launch shims: uwsm-app, systemd-run, systemctl -> $SHIMS_DIR"
+            log "would install launch shims: uwsm-app, systemd-run, systemctl, magikos-launch-shell -> $SHIMS_DIR"
         fi
         return 0
     fi
@@ -459,13 +469,14 @@ install_launch_shims() {
     # only kitty has the recompile-on-launch bug. A shim that shadowed a
     # nonexistent binary would be pointless bus noise, so install it only when
     # the host actually has kitty.
-    local -a shims=(uwsm-app systemd-run systemctl)
+    local -a shims=(uwsm-app systemd-run systemctl magikos-launch-shell)
     have kitty && shims+=(kitty)
     for f in "${shims[@]}"; do
         case "$f" in
             uwsm-app)   write_uwsm_app_shim   > "$SHIMS_DIR/$f" ;;
             systemd-run) write_systemd_run_shim > "$SHIMS_DIR/$f" ;;
             systemctl)  write_systemctl_shim  > "$SHIMS_DIR/$f" ;;
+            magikos-launch-shell) write_launch_shell_shim > "$SHIMS_DIR/$f" ;;
             kitty)      write_kitty_shim     > "$SHIMS_DIR/$f" ;;
         esac
         chmod 0755 "$SHIMS_DIR/$f" || { err "cannot chmod $SHIMS_DIR/$f"; return 1; }
@@ -481,7 +492,7 @@ install_launch_shims() {
 # nothing different from what the caller expected.
 shims_working() {
     local s
-    for s in uwsm-app systemd-run systemctl; do
+    for s in uwsm-app systemd-run systemctl magikos-launch-shell; do
         [[ -x "$SHIMS_DIR/$s" ]] || return 1
     done
     # "$SHIMS_DIR" must come before any other copy on PATH.

@@ -23,6 +23,8 @@ lib/stage-magikos.sh        clone upstream, apply port patch, patch sway, set en
 lib/status.sh               the checks behind `install.sh --status`
 lib/brave-origin.sh         build Brave Origin as a native Void package
 scripts/build-brave-origin  CLI wrapper for the above
+lib/tuning.sh               preload + vm sysctl + noatime launch-latency tuning
+scripts/apply-launch-tuning  apply the tuning on its own (sudo)
 share/void-port.patch       the 25-file Void port, as a git patch
 docs/PORTING-NOTES.md       what was changed upstream and why
 ```
@@ -803,3 +805,61 @@ git -C ~/magikos-void rebase --root --exec \
   Sway was coming up black. Now auto-fixed via pinned software rendering.
 - Found a `grep -c` exit-status trap that produced `0\n0` and crashed
   arithmetic expansion inside a check.
+
+- max-performance audit, 2026-11-24: on this host the performance stack is
+  healthy -- CPU governor `performance`, hardware rendering (no software pin),
+  zram at priority 100, warm kitty pycache, clean shell log, working audio --
+  but Proton-CachyOS had never installed. Two bugs in `lib/gaming.sh`, both
+  silent because the gaming step is backgrounded and `--status` only looks at
+  the compattools dir: (1) `proton_cachyos_url` passed the full tag twice, so
+  the filename became `proton-cachyos-cachyos-<ver>-<variant>.tar.xz` (404);
+  the upstream tag is `cachyos-11.0-...` but the asset drops that prefix, so
+  strip it with `${tag#cachyos-}` for the filename and keep it in the release
+  path. (2) the pinned tag `cachyos-11.0-20261014-slr` was deleted by upstream,
+  so default to `latest` (a hard pin always goes stale). Extraction also failed
+  with `No space left on device` on this host: `/tmp` is a 1.9G tmpfs and
+  Proton unpacks past that. Download and extract in a dot-prefixed staging dir
+  under `$STEAM_COMPATTOOLS_DIR` (same filesystem as the final tool, so `mv`
+  is a rename) and clean it on every failure path. The dry-run branch used to
+  call `mktemp -t` before branching, i.e. it wrote to /tmp while claiming to
+  change nothing; the mktemp now only runs on the real path. Verified: install
+  succeeds, a second run reports "already installed" without re-downloading,
+  and `chk_proton_cachyos` is PASS.
+
+- instant-open audit, 2026-11-24: GTK animations were already off (gsettings and
+  gtk-3/4 settings.ini), so the remaining delay was all Quickshell QML: 71
+  `duration:` declarations (60-950 ms on popup fades, bar colors, panel
+  expands, wallpaper crossfade, spinners) across 27 files, plus 7
+  `Animation.Infinite` loops. Added `disable_shell_animations` to
+  `lib/stage-magikos.sh` (called from `stage_all` right after the port patch, so
+  a re-patch cannot restore them) and `chk_no_animations` to `lib/status.sh`.
+  The transform is a Python line pass: `duration:` -> 0 except on `property`
+  declarations (OSD lifetime, Tray's `animationDuration`) and `JSON.stringify`
+  lines, and `Animation.Infinite` -> `loops: 1` so a 0-duration spinner cannot
+  hot-loop. DRY_RUN prints a plan and writes nothing. Applied to 29 files; 0
+  non-zero durations / infinite loops remain and the shell log is clean.
+  Also found `magikos-restart-shell` is broken on Void: it kills the shell then
+  spawns `magikos-launch-shell`, which execs `systemd-cat` (absent on Void), so
+  the session is left with no bar -- that is how the first restart above failed
+  and had to be recovered by launching quickshell by hand. Added a
+  `magikos-launch-shell` shim in `lib/shims.sh` that execs quickshell with the
+  state-file log, as autostart does; `magikos-restart-shell` now exits 0 and
+  relaunches. The shim overwrites the tracked upstream `bin/magikos-launch-shell`,
+  so `chk_port_applied` lists that file in its drift report too; every install
+  rewrites it, which is the intended behavior.
+
+- launch-latency audit, 2026-12-01: the "7.8 GiB" RAM figure in this file is
+  stale for the current host -- `MemTotal` is 3823544 kB (~3.6 GiB), with
+  ~585 MiB available and several hundred MB already in zram. That pressure,
+  not keybind overhead, is why new apps feel slow: each launch pages binaries
+  back in. Added step 6 / `lib/tuning.sh`: install + enable `preload` (Void has
+  `preload-0.6.4_12` with a runit service, so no systemd needed), persist
+  `vm.vfs_cache_pressure = 50`, add `noatime` to the `/` fstab entry and remount,
+  and switch zram from zstd to lz4 (faster page-in, worse ratio). The zram
+  reconfigure is a real cycle -- `sv restart` alone cannot change
+  `comp_algorithm` while `disksize` is nonzero, so the code swaps off, resets
+  `disksize`, then restarts, and verifies against `/sys`. `scripts/apply-launch-tuning`
+  applies everything (including the zram cycle) in one sudo prompt;
+  `--dry-run` plans it without root. Four new `--status` checks cover it.
+  Brave itself remains the largest consumer (~1.1 GiB across 8 processes); no
+  repo change can fix a browser with too many tabs.

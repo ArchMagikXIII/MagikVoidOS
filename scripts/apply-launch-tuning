@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Apply the launch-latency tuning on its own: preload, vm sysctl, noatime,
+# and (re)configure zram with lz4. Same code path as install.sh step 6.
+#
+#   sudo ./scripts/apply-launch-tuning
+#   ./scripts/apply-launch-tuning --dry-run   # plan only, no root needed
+
+set -uo pipefail
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SELF_DIR/.." && pwd)"
+
+source "$ROOT_DIR/lib/common.sh"
+source "$ROOT_DIR/lib/packages.sh"
+source "$ROOT_DIR/lib/gaming.sh"
+source "$ROOT_DIR/lib/tuning.sh"
+
+while (($#)); do
+    case "$1" in
+        --dry-run) DRY_RUN=1; shift ;;
+        -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+        *) printf 'unknown arg: %s\n' "$1" >&2; exit 1 ;;
+    esac
+done
+
+rc=0
+apply_launch_tuning || rc=1
+setup_zramswap || rc=1
+exit "$rc"
