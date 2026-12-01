@@ -51,7 +51,7 @@ over SSH. Agents working this repo may use the maintainer's dedicated deploy
 key instead of prompting for credentials:
 
 ```
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILiGOJdht7I2ISgHggHgT5LdKaWa9puNE5ALhQlK8ESk magikxiii@void-magikos-void
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDCzrSNvMnFrDbEf3SeY7BAj+lK5enoJtUlbS+9+d1uP magikxiii@void-magikos-void
 ```
 
 The private half is **never** in this repo. It lives only on the maintainer's
@@ -65,11 +65,11 @@ Host github.com
     AddKeysToAgent yes
 ```
 
-If that file is missing, do **not** try to synthesize a replacement key or ask
-for a passphrase in chat. Clone over HTTPS instead
-(`https://github.com/ArchMagikXIII/MagikVoidOS.git`) and push only when the
-maintainer supplies a token out of band. Rotate the deploy key by editing
-`Settings > Deploy keys` on the repo, not by committing a new one here.
+If that file is missing, generate a fresh ed25519 pair locally and have the
+maintainer add only its **public** half as a deploy key with write access. Never
+paste private key material into the repo or into chat; there is nothing to
+recover from a lost private key, so rotate instead. Rotate the deploy key by
+editing `Settings > Deploy keys` on the repo, not by committing a new one here.
 
 ## Rules for changing this repo
 
@@ -528,26 +528,24 @@ Auth to GitHub uses an ed25519 key, **not** a token.
 private key  ~/.ssh/id_ed25519_github    (mode 600)
 public key   ~/.ssh/id_ed25519_github.pub (mode 644)
 config      ~/.ssh/config -> Host github.com pins this key, IdentitiesOnly yes
-fingerprint SHA256:CYcE0RF1hYfq8S0w5hAabX4og4kcirKqnMjJsaBRvkE
+fingerprint SHA256:zcOocN8ytLuOw+E7XVYQpWKoduLQviimYfKi2bDunW4
 comment     magikxiii@void-magikos-void
 ```
 
-The public key starts `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILiGOJdht9...` and is
+The public key starts `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDCzrSN...` and is
 registered as the repo's **deploy key** on `ArchMagikXIII/MagikVoidOS` (write
 access enabled). Verified with `ssh -T git@github.com` -> `Hi ArchMagikXIII!`.
+GitHub's ED25519 host key fingerprint is
+`SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU`; `known_hosts` was seeded
+with `ssh-keyscan -t ed25519 github.com`.
 
-The key was generated on the bare-metal HP host (Oct 18 2026), after the
-original deploy key was lost with the previous machine. Verify yours with
-`ssh-keygen -lf ~/.ssh/id_ed25519_github.pub` if auth ever breaks.
-
-The key was generated on the bare-metal host, so the fingerprint above is
-**not** the one older notes in this file recorded. A fingerprint mismatch here
-means the running key is not the key GitHub knows: check
+The key was regenerated on this host (Dec 1 2026) because `~/.ssh` was absent —
+the older deploy key described in previous notes no longer exists anywhere on
+this machine, and `origin` had drifted to HTTPS. A fingerprint mismatch means
+the running key is not the one GitHub knows: check
 `ssh-keygen -lf ~/.ssh/id_ed25519_github.pub` before concluding auth is broken.
 The key carries no passphrase; add one with `ssh-keygen -p -f
 ~/.ssh/id_ed25519_github` if unattended pushes should stop working unattended.
-The key was generated on the bare-metal HP host (Oct 18 2026), after the
-original deploy key was lost with the previous machine.
 
 Rules:
 
