@@ -18,8 +18,10 @@
 #   /usr/share/icons/hicolor/256x256/apps/brave-origin.png
 #
 # Usage:
-#   build-brave-origin [--version X.Y.Z] [--destdir DIR] [--no-install]
+#   build-brave-origin [--version X.Y.Z] [--destdir DIR] [--no-install] [--print-version]
 #
+# With no --version, the newest Brave release tag is resolved from GitHub.
+# --print-version reports that choice without downloading anything.
 # --destdir DIR stages the package payload under DIR instead of / (used by the
 # test suite to verify packaging without root).
 
@@ -96,16 +98,24 @@ PY
 }
 
 brave_build() {
-    local destdir="" do_install=1
+    local destdir="" do_install=1 print_version=0
     while (($#)); do
         case "$1" in
             --version)   BRAVE_VERSION="$2"; shift 2 ;;
             --destdir)   destdir="$2"; shift 2 ;;
             --no-install) do_install=0; shift ;;
-            -h|--help)   sed -n '2,25p' "$0"; return 0 ;;
+            --print-version) print_version=1; shift ;;
+            -h|--help)   sed -n '2,28p' "$0"; return 0 ;;
             *) err "unknown arg: $1"; return 1 ;;
         esac
     done
+
+    if ((print_version)); then
+        [[ -n ${BRAVE_VERSION:-} ]] || BRAVE_VERSION="$(brave_latest_version)"
+        [[ -n ${BRAVE_VERSION:-} ]] || { err "could not resolve version"; return 1; }
+        printf '%s\n' "$BRAVE_VERSION"
+        return 0
+    fi
 
     require_cmd curl || return 1
     require_cmd python3 || return 1

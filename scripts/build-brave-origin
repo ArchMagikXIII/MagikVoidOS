@@ -3,7 +3,8 @@
 #
 #   scripts/build-brave-origin                  # build + install (needs sudo)
 #   scripts/build-brave-origin --destdir /tmp/x # stage only, no root
-#   scripts/build-brave-origin --version 1.96.60
+#   scripts/build-brave-origin --print-version  # show what auto-resolve picks
+#   scripts/build-brave-origin --version X.Y.Z  # pin a release (omit = latest)
 
 set -uo pipefail
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

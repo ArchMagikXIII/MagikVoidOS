@@ -341,6 +341,12 @@ So we repackage that prebuilt binary instead of compiling:
   none, though the desktop entry references one)
 - real `.xbps` via `xbps-create`, with Void-named deps
 
+Version selection: with no pin, `brave_build` resolves the newest GitHub
+release. A `BRAVE_VERSION` in the environment or a `--version X.Y.Z` flag
+overrides that, and an old usage example with a concrete version used to make
+people rebuild 1.96.60 forever -- always check
+`./scripts/build-brave-origin --print-version` on a new checkout before building.
+
 `xbps-create -D` accepts *any* dependency string without complaint, so Debian
 names survive into the package and only explode later at `xbps-install` time,
 long after the build was reported successful. `brave_void_depends` therefore
